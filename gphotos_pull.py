@@ -97,16 +97,23 @@ def main():
 
     dest.mkdir(parents=True, exist_ok=True)
     known = {sha256(p) for p in dest.rglob("*") if p.is_file()}
-    new = dup = failed = skipped = 0
+    new = dup = failed = skipped = existing = 0
+    total = len(items)
 
     tmp = Path(tempfile.mkdtemp(prefix="gphotos-pull-"))
     try:
         for i, base in enumerate(items, 1):
+            stem = f"gphotos_{hashlib.sha1(base.encode()).hexdigest()[:10]}"
+            if any((dest / (stem + ext)).exists() for ext in EXT.values()):
+                existing += 1
+                print(f"[{i}/{total}] already have {stem}.*", flush=True)
+                continue
             try:
                 resp = fetch(base + "=d")
                 ctype = resp.headers.get_content_type()
                 if ctype not in EXT:
                     skipped += 1  # video or unsupported
+                    print(f"[{i}/{total}] skipped (non-image: {ctype})", flush=True)
                     continue
                 part = tmp / f"{i}.part"
                 with open(part, "wb") as f:
@@ -114,19 +121,21 @@ def main():
                 digest = sha256(part)
                 if digest in known:
                     dup += 1
+                    print(f"[{i}/{total}] duplicate of existing file, skipped", flush=True)
                     continue
-                name = f"gphotos_{hashlib.sha1(base.encode()).hexdigest()[:10]}{EXT[ctype]}"
+                name = stem + EXT[ctype]
                 shutil.move(part, dest / name)
                 known.add(digest)
                 new += 1
-                print(f"[{i}/{len(items)}] saved {name}")
+                print(f"[{i}/{total}] saved {name}", flush=True)
             except Exception as e:
                 failed += 1
-                print(f"[{i}/{len(items)}] failed: {e}", file=sys.stderr)
+                print(f"[{i}/{total}] failed: {e}", file=sys.stderr, flush=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    print(f"Done: {new} new, {dup} duplicates skipped, {skipped} non-image skipped, {failed} failed -> {dest}")
+    print(f"Done: {new} new, {existing} already present, {dup} duplicates skipped, "
+          f"{skipped} non-image skipped, {failed} failed -> {dest}")
 
 
 if __name__ == "__main__":
